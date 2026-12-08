@@ -11,10 +11,18 @@ import {
   PaymentPlatform,
 } from '../types/expense';
 import { DiagonalGlassCard } from './PixelGlass';
+import {
+  MonthSelector,
+  formatMonthLabel,
+  getCurrentMonthKey,
+  matchesMonthKey,
+} from './MonthSelector';
 
 interface InsightsViewProps {
   records: ExpenseRecord[];
   isDark: boolean;
+  selectedMonth: string;
+  onChangeMonth: (month: string) => void;
 }
 
 const WEEKDAY_CN = ['日', '一', '二', '三', '四', '五', '六'];
@@ -22,12 +30,22 @@ const WEEKDAY_CN = ['日', '一', '二', '三', '四', '五', '六'];
 export const InsightsView: React.FC<InsightsViewProps> = ({
   records,
   isDark,
+  selectedMonth,
+  onChangeMonth,
 }) => {
   const [mode, setMode] = useState<HomeDimension>(HomeDimension.Platform);
+  const currentMonthKey = getCurrentMonthKey();
+  const isCurrentOrAll =
+    selectedMonth === currentMonthKey || selectedMonth === 'ALL';
+
+  const scopedRecords = useMemo(
+    () => records.filter((r) => matchesMonthKey(r.createdAt, selectedMonth)),
+    [records, selectedMonth]
+  );
 
   const totalAmount = useMemo(
-    () => records.reduce((sum, r) => sum + r.amount, 0),
-    [records]
+    () => scopedRecords.reduce((sum, r) => sum + r.amount, 0),
+    [scopedRecords]
   );
 
   const breakdownRows = useMemo(() => {
@@ -40,7 +58,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         [PaymentPlatform.Taobao]: 0,
         [PaymentPlatform.JD]: 0,
       };
-      for (const r of records) {
+      for (const r of scopedRecords) {
         grouped[r.platform] = (grouped[r.platform] ?? 0) + r.amount;
       }
       const maxVal = Math.max(1, ...Object.values(grouped));
@@ -70,7 +88,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
       [ExpenseCategory.Home]: 0,
       [ExpenseCategory.Entertainment]: 0,
     };
-    for (const r of records) {
+    for (const r of scopedRecords) {
       grouped[r.category] = (grouped[r.category] ?? 0) + r.amount;
     }
     const maxVal = Math.max(1, ...Object.values(grouped));
@@ -91,37 +109,51 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
           ratio: amount / maxVal,
         };
       });
-  }, [records, mode, totalAmount]);
+  }, [scopedRecords, mode, totalAmount]);
 
-  const sevenDaysData = useMemo(() => {
-    const now = new Date();
-    const list: Array<{ label: string; total: number }> = [];
-    for (let offset = -6; offset <= 0; offset++) {
-      const day = new Date(now);
-      day.setDate(now.getDate() + offset);
-      const sum = records
-        .filter((r) => {
-          const d = new Date(r.createdAt);
-          return (
-            d.getFullYear() === day.getFullYear() &&
-            d.getMonth() === day.getMonth() &&
-            d.getDate() === day.getDate()
-          );
-        })
-        .reduce((acc, r) => acc + r.amount, 0);
+  const trendBars = useMemo(() => {
+    if (isCurrentOrAll) {
+      const now = new Date();
+      const list: Array<{ label: string; total: number }> = [];
+      for (let offset = -6; offset <= 0; offset++) {
+        const day = new Date(now);
+        day.setDate(now.getDate() + offset);
+        const sum = scopedRecords
+          .filter((r) => {
+            const d = new Date(r.createdAt);
+            return (
+              d.getFullYear() === day.getFullYear() &&
+              d.getMonth() === day.getMonth() &&
+              d.getDate() === day.getDate()
+            );
+          })
+          .reduce((acc, r) => acc + r.amount, 0);
 
-      const label =
-        offset === 0
-          ? '今'
-          : offset === -1
-          ? '昨'
-          : WEEKDAY_CN[day.getDay()];
-      list.push({ label, total: sum });
+        const label =
+          offset === 0
+            ? '今'
+            : offset === -1
+            ? '昨'
+            : WEEKDAY_CN[day.getDay()];
+        list.push({ label, total: sum });
+      }
+      return list;
     }
-    return list;
-  }, [records]);
 
-  const maxDayTotal = Math.max(1, ...sevenDaysData.map((d) => d.total));
+    // Weekly breakdown for a selected past/future month (W1 - W5)
+    const buckets = [0, 0, 0, 0, 0];
+    for (const r of scopedRecords) {
+      const dayOfMonth = new Date(r.createdAt).getDate();
+      const weekIdx = Math.min(4, Math.floor((dayOfMonth - 1) / 7));
+      buckets[weekIdx] += r.amount;
+    }
+    return buckets.map((total, idx) => ({
+      label: `W${idx + 1}`,
+      total,
+    }));
+  }, [scopedRecords, isCurrentOrAll]);
+
+  const maxTrendTotal = Math.max(1, ...trendBars.map((d) => d.total));
   const barColors = [
     POP_PALETTE.cobalt,
     POP_PALETTE.purple,
@@ -133,17 +165,20 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   ];
 
   return (
-    <div className="space-y-3.5 px-4 pb-24 pt-3">
+    <div className="space-y-3.5 px-4 pb-24 pt-4">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <div className="font-mono-num text-[11px] font-bold opacity-65">
+          <div className="font-mono-num text-[11px] font-bold opacity-60">
             POP_ANALYTICS
           </div>
           <h1 className="text-[18px] font-bold leading-tight">撞色统计矩阵</h1>
         </div>
 
-        <DiagonalGlassCard isDark={isDark} className="flex gap-0.5 rounded-[4px] p-[3px]">
+        <DiagonalGlassCard
+          isDark={isDark}
+          className="flex gap-0.5 rounded-[4px] p-[3px]"
+        >
           {[HomeDimension.Platform, HomeDimension.Category].map((dim) => {
             const active = mode === dim;
             return (
@@ -169,13 +204,20 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         </DiagonalGlassCard>
       </div>
 
+      {/* Month Switcher */}
+      <MonthSelector
+        selectedMonth={selectedMonth}
+        onChangeMonth={onChangeMonth}
+        isDark={isDark}
+        compact
+      />
+
       {/* Breakdown Card */}
       <DiagonalGlassCard isDark={isDark} className="space-y-3 rounded-[5px] p-3.5">
         <div className="flex items-center justify-between">
           <h2 className="text-[13px] font-bold">
-            {mode === HomeDimension.Platform
-              ? '六大平台撞色占比'
-              : '消费分类撞色占比'}
+            {formatMonthLabel(selectedMonth)} ·{' '}
+            {mode === HomeDimension.Platform ? '平台占比' : '分类占比'}
           </h2>
           <span
             className="font-mono-num rounded-[2px] px-2 py-0.5 text-xs font-bold text-white"
@@ -221,22 +263,26 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         </div>
       </DiagonalGlassCard>
 
-      {/* 7-Day Trend Card */}
+      {/* Trend Card */}
       <DiagonalGlassCard isDark={isDark} className="space-y-3 rounded-[5px] p-3.5">
         <div className="flex items-center justify-between">
-          <h2 className="text-[13px] font-bold">近 7 天撞色柱状图</h2>
+          <h2 className="text-[13px] font-bold">
+            {isCurrentOrAll
+              ? '近 7 天撞色柱状图'
+              : `${formatMonthLabel(selectedMonth)}每周趋势`}
+          </h2>
           <span
             className="font-mono-num rounded-[2px] px-1.5 py-0.5 text-[11px] font-bold leading-none text-black"
             style={{ backgroundColor: POP_PALETTE.lime }}
           >
-            7D
+            {isCurrentOrAll ? '7D' : '5W'}
           </span>
         </div>
 
         <div className="flex h-[118px] items-end gap-2">
-          {sevenDaysData.map((item, idx) => {
+          {trendBars.map((item, idx) => {
             const heightRatio =
-              item.total > 0 ? Math.max(0.12, item.total / maxDayTotal) : 0.06;
+              item.total > 0 ? Math.max(0.12, item.total / maxTrendTotal) : 0.06;
             const barHeight = Math.round(92 * heightRatio);
             return (
               <div

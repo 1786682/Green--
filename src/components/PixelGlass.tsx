@@ -9,95 +9,49 @@ export const AmbientClashBackground: React.FC<{ isDark: boolean }> = ({ isDark }
         isDark ? 'bg-[#07080D]' : 'bg-[#EDF1F7]'
       }`}
     >
-      {/* Soft multi-color ambient light pools */}
+      {/* Calm ambient light pools for 135-degree glass refraction */}
       <div
-        className="absolute rounded-full blur-[64px]"
+        className="absolute rounded-full blur-[80px]"
+        style={{
+          width: '320px',
+          height: '320px',
+          left: '-80px',
+          top: '-40px',
+          backgroundColor: POP_PALETTE.emerald,
+          opacity: isDark ? 0.24 : 0.22,
+        }}
+      />
+      <div
+        className="absolute rounded-full blur-[88px]"
+        style={{
+          width: '300px',
+          height: '300px',
+          right: '-80px',
+          top: '60px',
+          backgroundColor: POP_PALETTE.cobalt,
+          opacity: isDark ? 0.26 : 0.20,
+        }}
+      />
+      <div
+        className="absolute rounded-full blur-[88px]"
         style={{
           width: '280px',
           height: '280px',
-          left: '-40px',
-          top: '20px',
-          backgroundColor: POP_PALETTE.emerald,
-          opacity: isDark ? 0.42 : 0.38,
+          left: '-70px',
+          bottom: '40px',
+          backgroundColor: POP_PALETTE.purple,
+          opacity: isDark ? 0.20 : 0.16,
         }}
       />
       <div
-        className="absolute rounded-full blur-[68px]"
-        style={{
-          width: '270px',
-          height: '270px',
-          right: '-30px',
-          top: '80px',
-          backgroundColor: POP_PALETTE.cobalt,
-          opacity: isDark ? 0.45 : 0.34,
-        }}
-      />
-      <div
-        className="absolute rounded-full blur-[62px]"
-        style={{
-          width: '240px',
-          height: '240px',
-          right: '-20px',
-          top: '48%',
-          backgroundColor: POP_PALETTE.vermilion,
-          opacity: isDark ? 0.34 : 0.28,
-        }}
-      />
-      <div
-        className="absolute rounded-full blur-[68px]"
+        className="absolute rounded-full blur-[80px]"
         style={{
           width: '260px',
           height: '260px',
-          left: '-30px',
-          bottom: '80px',
-          backgroundColor: POP_PALETTE.purple,
-          opacity: isDark ? 0.36 : 0.26,
-        }}
-      />
-      <div
-        className="absolute rounded-full blur-[58px]"
-        style={{
-          width: '220px',
-          height: '220px',
-          left: '50%',
+          right: '-60px',
           bottom: '-20px',
           backgroundColor: POP_PALETTE.lime,
-          opacity: isDark ? 0.24 : 0.35,
-        }}
-      />
-
-      {/* Crisp geometric color-block squares refracting beneath diagonal glass */}
-      <div
-        className="absolute rounded-[4px]"
-        style={{
-          width: '82px',
-          height: '82px',
-          right: '24px',
-          top: '115px',
-          backgroundColor: POP_PALETTE.vermilion,
-          opacity: isDark ? 0.38 : 0.34,
-        }}
-      />
-      <div
-        className="absolute rounded-[4px]"
-        style={{
-          width: '96px',
-          height: '64px',
-          left: '22px',
-          top: '45%',
-          backgroundColor: POP_PALETTE.cobalt,
-          opacity: isDark ? 0.42 : 0.34,
-        }}
-      />
-      <div
-        className="absolute rounded-[4px]"
-        style={{
-          width: '92px',
-          height: '92px',
-          right: '28px',
-          bottom: '18%',
-          backgroundColor: POP_PALETTE.lime,
-          opacity: isDark ? 0.28 : 0.38,
+          opacity: isDark ? 0.14 : 0.20,
         }}
       />
 
@@ -148,7 +102,7 @@ export const PixelCornerBracket: React.FC<{
 
 export const PopCubeLogo: React.FC = () => {
   return (
-    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[4px] border border-white/30 bg-[#0B0D14]">
+    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[4px] border border-white/25 bg-[#0B0D14]">
       <div className="grid grid-cols-2 gap-[2px]">
         <div className="h-[9px] w-[9px]" style={{ backgroundColor: POP_PALETTE.lime }} />
         <div className="h-[9px] w-[9px]" style={{ backgroundColor: POP_PALETTE.cobalt }} />

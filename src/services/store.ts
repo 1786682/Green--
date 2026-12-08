@@ -2,14 +2,23 @@ import {
   ClassificationRule,
   ExpenseCategory,
   ExpenseRecord,
-  PaymentPlatform,
 } from '../types/expense';
 
 const RECORDS_KEY = 'popcube_records_v1';
 const RULES_KEY = 'popcube_rules_v1';
 const THEME_KEY = 'popcube_is_dark_glass_v1';
 const BUDGET_KEY = 'popcube_monthly_budget_v1';
-const SEEDED_KEY = 'popcube_seeded_v1';
+const CLEANED_SEED_V2_KEY = 'popcube_cleaned_seed_v2';
+
+const LEGACY_SAMPLE_MERCHANTS = new Set([
+  '轻食沙拉外卖',
+  '高德快车通勤',
+  '瑞幸生椰拿铁',
+  '原木纸巾整箱',
+  '磁吸桌面充',
+  '纯棉连帽卫衣',
+  '晚场科幻电影',
+]);
 
 function createId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -18,7 +27,7 @@ function createId(): string {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-function defaultSeedRules(): ClassificationRule[] {
+function defaultRules(): ClassificationRule[] {
   const now = Date.now();
   const defaults: Array<[string, ExpenseCategory]> = [
     ['霸王茶姬', ExpenseCategory.Food],
@@ -36,34 +45,6 @@ function defaultSeedRules(): ClassificationRule[] {
   }));
 }
 
-function defaultSeedRecords(): ExpenseRecord[] {
-  const now = new Date();
-  const samples: Array<[string, number, PaymentPlatform, ExpenseCategory, number]> = [
-    ['轻食沙拉外卖', 34.5, PaymentPlatform.Meituan, ExpenseCategory.Food, 0],
-    ['高德快车通勤', 26.0, PaymentPlatform.Alipay, ExpenseCategory.Transport, 0],
-    ['瑞幸生椰拿铁', 16.0, PaymentPlatform.Wechat, ExpenseCategory.Food, 0],
-    ['原木纸巾整箱', 52.0, PaymentPlatform.Douyin, ExpenseCategory.Home, 0],
-    ['磁吸桌面充', 199.0, PaymentPlatform.JD, ExpenseCategory.Shopping, -1],
-    ['纯棉连帽卫衣', 238.0, PaymentPlatform.Taobao, ExpenseCategory.Shopping, -1],
-    ['晚场科幻电影', 88.0, PaymentPlatform.Meituan, ExpenseCategory.Entertainment, -2],
-  ];
-
-  return samples.map(([merchant, amount, platform, category, dayOffset], idx) => {
-    const d = new Date(now);
-    d.setDate(d.getDate() + dayOffset);
-    d.setMinutes(d.getMinutes() - idx * 17);
-    return {
-      id: createId(),
-      merchant,
-      amount,
-      platform,
-      category,
-      createdAt: d.toISOString(),
-      note: '',
-    };
-  });
-}
-
 export function loadInitialData(): {
   records: ExpenseRecord[];
   rules: ClassificationRule[];
@@ -71,21 +52,30 @@ export function loadInitialData(): {
   monthlyBudget: number;
 } {
   try {
-    const seeded = localStorage.getItem(SEEDED_KEY);
-    let records: ExpenseRecord[] = [];
-    let rules: ClassificationRule[] = [];
+    const rawRecords = localStorage.getItem(RECORDS_KEY);
+    let records: ExpenseRecord[] = rawRecords
+      ? (JSON.parse(rawRecords) as ExpenseRecord[])
+      : [];
 
-    if (!seeded) {
-      records = defaultSeedRecords();
-      rules = defaultSeedRules();
-      localStorage.setItem(RECORDS_KEY, JSON.stringify(records));
+    // One-time cleanup of legacy auto-seeded sample records so users start with a clean ledger
+    if (!localStorage.getItem(CLEANED_SEED_V2_KEY)) {
+      if (
+        records.length > 0 &&
+        records.every((r) => LEGACY_SAMPLE_MERCHANTS.has(r.merchant))
+      ) {
+        records = [];
+        localStorage.setItem(RECORDS_KEY, JSON.stringify([]));
+      }
+      localStorage.setItem(CLEANED_SEED_V2_KEY, '1');
+    }
+
+    const rawRules = localStorage.getItem(RULES_KEY);
+    let rules: ClassificationRule[] = rawRules
+      ? (JSON.parse(rawRules) as ClassificationRule[])
+      : [];
+    if (!rawRules) {
+      rules = defaultRules();
       localStorage.setItem(RULES_KEY, JSON.stringify(rules));
-      localStorage.setItem(SEEDED_KEY, '1');
-    } else {
-      const rawRecords = localStorage.getItem(RECORDS_KEY);
-      const rawRules = localStorage.getItem(RULES_KEY);
-      records = rawRecords ? (JSON.parse(rawRecords) as ExpenseRecord[]) : [];
-      rules = rawRules ? (JSON.parse(rawRules) as ClassificationRule[]) : [];
     }
 
     const rawDark = localStorage.getItem(THEME_KEY);
@@ -97,14 +87,15 @@ export function loadInitialData(): {
       Number.isFinite(parsedBudget) && parsedBudget > 0 ? parsedBudget : 5000;
 
     records.sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
 
     return { records, rules, isDarkGlass, monthlyBudget };
   } catch {
     return {
-      records: defaultSeedRecords(),
-      rules: defaultSeedRules(),
+      records: [],
+      rules: defaultRules(),
       isDarkGlass: true,
       monthlyBudget: 5000,
     };

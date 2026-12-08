@@ -49,6 +49,41 @@ function createId(): string {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+function normalizeOcrText(raw: string): string {
+  // Convert full-width ASCII digits/punctuation to half-width
+  let s = raw.replace(/[\uFF01-\uFF5E]/g, (ch) =>
+    String.fromCharCode(ch.charCodeAt(0) - 0xfee0)
+  );
+  // Normalize various dashes and currency signs
+  s = s.replace(/[—–−]/g, '-');
+  // Fix OCR spaces around decimal dots inside numbers (e.g., "36 . 50" -> "36.50")
+  s = s.replace(/(\d)\s*\.\s*(\d{1,2})(?!\d)/g, '$1.$2');
+  // Remove thousands separators inside numbers (e.g., "1,299.00" -> "1299.00")
+  s = s.replace(/(\d),(\d{3})(?=(?:\.\d{1,2})?(?:\D|$))/g, '$1$2');
+  return s;
+}
+
+function stripNonAmountNoise(text: string): string {
+  return (
+    text
+      // Dates: 2026-12-07, 2026/12/07, 2026.12.07, 2026年12月07日
+      .replace(/\b\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?\b/g, ' ')
+      .replace(/\b\d{1,2}月\d{1,2}日?\b/g, ' ')
+      // Times: 22:30:15 or 22:30
+      .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ')
+      // Percentages: 15% or 15.5%
+      .replace(/\d+(?:\.\d+)?%/g, ' ')
+      // Long IDs (order numbers, transaction IDs, phone numbers >= 7 digits)
+      .replace(/\b\d{7,}\b/g, ' ')
+  );
+}
+
+function isDiscountLine(line: string): boolean {
+  return /(?:优惠|立减|满减|抵扣|红包|代金券|优惠券|省了|共省|积分抵)/.test(
+    line
+  );
+}
+
 function detectPlatform(text: string): PaymentPlatform {
   const ordered: PaymentPlatform[] = [
     PaymentPlatform.Meituan,
@@ -66,27 +101,92 @@ function detectPlatform(text: string): PaymentPlatform {
   return PaymentPlatform.Wechat;
 }
 
-function extractPrimaryAmount(text: string): number | null {
-  const patterns = [
-    /(?:实付|实付款|应付|支付金额|交易金额|合计)[^\d¥￥\-－]{0,8}[¥￥\-－]?\s*(\d+(?:\.\d{1,2})?)/,
-    /[¥￥]\s*(\d+(?:\.\d{1,2})?)/,
-    /[-－]\s*(\d+\.\d{1,2})/,
-    /(\d+\.\d{1,2})\s*元/,
-  ];
-  for (const regex of patterns) {
-    const match = text.match(regex);
-    if (match && match[1]) {
-      const val = Number.parseFloat(match[1]);
-      if (Number.isFinite(val) && val > 0) {
-        return val;
-      }
-    }
+function parsePositiveAmount(str: string): number | null {
+  const val = Number.parseFloat(str);
+  if (Number.isFinite(val) && val > 0 && val < 1000000) {
+    return Math.round(val * 100) / 100;
   }
   return null;
 }
 
-function extractMerchant(text: string, fallbackPlatform: PaymentPlatform): string {
-  const labeledMatch = text.match(/(?:商户|收款方|店铺|卖家|商品|商家)[：:]\s*([^\s\n]+)/);
+export function extractPrimaryAmount(rawText: string): number | null {
+  const normalized = normalizeOcrText(rawText);
+  const nonDiscountLines = normalized
+    .split(/\r?\n/)
+    .filter((line) => !isDiscountLine(line))
+    .join('\n');
+
+  const scanTargets = [nonDiscountLines, normalized];
+
+  for (const target of scanTargets) {
+    // 1. Explicit payment labels (supports multi-line separation, e.g. "实付\n36.50")
+    const labeledRegex =
+      /(?:实付款|实付金额|实付|实际支付|实际付款|实扣|已付金额|已付|支付金额|付款金额|交易金额|消费金额|应付金额|应付|合计|总计|总额)\s*[:：]?\s*(?:[¥￥$Y羊半-]|RMB|CNY)?\s*(\d+(?:\.\d{1,2})?)/g;
+    let match: RegExpExecArray | null;
+    while ((match = labeledRegex.exec(target)) !== null) {
+      const val = parsePositiveAmount(match[1]);
+      if (val !== null) return val;
+    }
+
+    // 2. Currency symbols or common OCR-garbled ¥ (Y, 羊, 半, $)
+    const currencyRegex =
+      /(?:[¥￥$]|(?:^|[\s(（])[Y羊半](?=\s*-?\d)|RMB|CNY)\s*-?\s*(\d+(?:\.\d{1,2})?)/gi;
+    const currencyMatches: number[] = [];
+    while ((match = currencyRegex.exec(target)) !== null) {
+      const val = parsePositiveAmount(match[1]);
+      if (val !== null) currencyMatches.push(val);
+    }
+    if (currencyMatches.length > 0) {
+      return currencyMatches[currencyMatches.length - 1];
+    }
+
+    // 3. Sanitized scan without dates, times, and long order numbers
+    const clean = stripNonAmountNoise(target);
+
+    // 3a. Negative sign before number (common in WeChat/Alipay payment screenshots: "-26.00" or "-16")
+    const negativeRegex = /(?:^|[\s\n])-\s*(\d+(?:\.\d{1,2})?)(?=\s|$|元)/g;
+    while ((match = negativeRegex.exec(clean)) !== null) {
+      const val = parsePositiveAmount(match[1]);
+      if (val !== null) return val;
+    }
+
+    // 3b. Number followed by 元 (e.g. "36元", "36.5元")
+    const yuanRegex = /(\d+(?:\.\d{1,2})?)\s*元/g;
+    while ((match = yuanRegex.exec(clean)) !== null) {
+      const val = parsePositiveAmount(match[1]);
+      if (val !== null) return val;
+    }
+
+    // 3c. Standalone 2-decimal number (most receipts when OCR drops the ¥ glyph)
+    const twoDecimalRegex = /(?<!\d)(\d{1,6}\.\d{2})(?!\d)/g;
+    const twoDecimals: number[] = [];
+    while ((match = twoDecimalRegex.exec(clean)) !== null) {
+      const val = parsePositiveAmount(match[1]);
+      if (val !== null) twoDecimals.push(val);
+    }
+    if (twoDecimals.length > 0) {
+      return twoDecimals[0];
+    }
+
+    // 3d. Standalone 1-decimal number (e.g. "36.5")
+    const oneDecimalRegex = /(?<!\d)(\d{1,6}\.\d)(?!\d)/g;
+    while ((match = oneDecimalRegex.exec(clean)) !== null) {
+      const val = parsePositiveAmount(match[1]);
+      if (val !== null) return val;
+    }
+  }
+
+  return null;
+}
+
+function extractMerchant(
+  rawText: string,
+  fallbackPlatform: PaymentPlatform
+): string {
+  const text = normalizeOcrText(rawText);
+  const labeledMatch = text.match(
+    /(?:商户名称|商户|收款方|店铺|卖家|商品|商家)[：:]\s*([^\s\n]+)/
+  );
   if (labeledMatch && labeledMatch[1]) {
     return labeledMatch[1].slice(0, 20);
   }
@@ -107,16 +207,22 @@ function extractMerchant(text: string, fallbackPlatform: PaymentPlatform): strin
     '实付金额',
     '实付款',
     '应付金额',
+    '交易金额',
+    '付款金额',
     '账单详情',
+    '向商户付款',
     '实付',
   ];
 
-  let cleaned = text;
+  let cleaned = stripNonAmountNoise(text);
   for (const word of noiseWords) {
     cleaned = cleaned.split(word).join(' ');
   }
-  cleaned = cleaned.replace(/[¥￥\-－]?\d+(?:\.\d{1,2})?元?/g, ' ');
-  const tokens = cleaned.split(/\s+/).filter((t) => t.length >= 2);
+  cleaned = cleaned.replace(/[¥￥$Y羊\-]?\s*\d+(?:\.\d{1,2})?\s*元?/g, ' ');
+  const tokens = cleaned
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !/^[A-Za-z0-9:：.,-]+$/.test(t));
   if (tokens.length > 0) {
     return tokens[0].slice(0, 16);
   }
@@ -197,8 +303,8 @@ function parseCategory(val: string | null): ExpenseCategory | null {
 }
 
 /**
- * Parses URL query parameters (replaces popcube://quick-add?... on web):
- * ?raw=<OCR_TEXT>&silent=0
+ * Parses URL query parameters:
+ * ?raw=<OCR_TEXT>&silent=0 (also accepts text=, ocr=, content=)
  * or ?platform=美团&amount=36.50&merchant=霸王茶姬&category=餐饮
  */
 export function parseIncomingSearchParams(
@@ -206,7 +312,11 @@ export function parseIncomingSearchParams(
   customRules: ClassificationRule[] = []
 ): { draft: ParsedBillDraft; silentSave: boolean } | null {
   const params = new URLSearchParams(search);
-  const raw = params.get('raw');
+  const raw =
+    params.get('raw') ??
+    params.get('text') ??
+    params.get('ocr') ??
+    params.get('content');
   const platParam = params.get('platform');
   const amtParam = params.get('amount');
   const merchParam = params.get('merchant');
@@ -224,8 +334,8 @@ export function parseIncomingSearchParams(
     const p = parsePlatform(platParam);
     if (p) draft.platform = p;
     if (amtParam) {
-      const a = Number.parseFloat(amtParam);
-      if (Number.isFinite(a) && a > 0) draft.amount = a;
+      const a = parsePositiveAmount(amtParam);
+      if (a !== null) draft.amount = a;
     }
     if (merchParam && merchParam.trim().length > 0) {
       draft.merchant = merchParam.trim();
@@ -236,7 +346,7 @@ export function parseIncomingSearchParams(
   }
 
   const platform = parsePlatform(platParam) ?? PaymentPlatform.Wechat;
-  const amount = amtParam ? Number.parseFloat(amtParam) || 0 : 0;
+  const amount = amtParam ? parsePositiveAmount(amtParam) ?? 0 : 0;
   const merchant =
     merchParam && merchParam.trim().length > 0
       ? merchParam.trim()

@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
-import { Share2, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Share2, Trash2, X } from 'lucide-react';
 import {
   ALL_CATEGORIES,
   CATEGORY_META,
   ClassificationRule,
   ExpenseCategory,
   ExpenseRecord,
+  PLATFORM_META,
   POP_PALETTE,
   ParsedBillDraft,
 } from '../types/expense';
@@ -21,11 +22,10 @@ interface ShortcutsViewProps {
   onSaveBudget: (budget: number) => void;
   onAddRule: (rule: ClassificationRule) => void;
   onDeleteRule: (id: string) => void;
+  onClearAllRecords: () => void;
   onTestParsedDraft: (draft: ParsedBillDraft) => void;
   onSimulateSilentSave: (rawText: string) => void;
 }
-
-const URL_TEMPLATE = 'popcube://quick-add?raw=';
 
 export const ShortcutsView: React.FC<ShortcutsViewProps> = ({
   isDark,
@@ -35,6 +35,7 @@ export const ShortcutsView: React.FC<ShortcutsViewProps> = ({
   onSaveBudget,
   onAddRule,
   onDeleteRule,
+  onClearAllRecords,
   onTestParsedDraft,
   onSimulateSilentSave,
 }) => {
@@ -42,22 +43,30 @@ export const ShortcutsView: React.FC<ShortcutsViewProps> = ({
   const [newCategory, setNewCategory] = useState<ExpenseCategory>(
     ExpenseCategory.Food
   );
-  const [testOcrText, setTestOcrText] = useState(
-    '美团外卖 支付成功 实付 ¥36.50 商户：霸王茶姬(科技园店)'
-  );
+  const [testOcrText, setTestOcrText] = useState('');
   const [copiedBanner, setCopiedBanner] = useState(false);
   const [budgetInput, setBudgetInput] = useState(
     String(Math.round(monthlyBudget))
   );
   const [budgetSaved, setBudgetSaved] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  const webUrlPrefix =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/?raw=`
+      : '/?raw=';
+
+  const livePreview = useMemo(() => {
+    if (!testOcrText.trim()) return null;
+    return parseBillOCR(testOcrText, rules, '实时识别预览');
+  }, [testOcrText, rules]);
 
   const handleCopyUrlPrefix = async () => {
     try {
-      await navigator.clipboard.writeText(URL_TEMPLATE);
+      await navigator.clipboard.writeText(webUrlPrefix);
     } catch {
-      // Fallback copy
       const el = document.createElement('textarea');
-      el.value = URL_TEMPLATE;
+      el.value = webUrlPrefix;
       document.body.appendChild(el);
       el.select();
       document.execCommand('copy');
@@ -125,86 +134,74 @@ export const ShortcutsView: React.FC<ShortcutsViewProps> = ({
     : 'bg-white/65 text-slate-900 placeholder:text-slate-400';
 
   return (
-    <div className="space-y-3.5 px-4 pb-24 pt-3">
+    <div className="space-y-3.5 px-4 pb-24 pt-4">
       {/* Header */}
       <div>
-        <div className="font-mono-num text-[11px] font-bold opacity-65">
-          ACTION_BUTTON_IO
+        <div className="font-mono-num text-[11px] font-bold opacity-60">
+          SHORTCUTS & RULES
         </div>
         <h1 className="text-[18px] font-bold leading-tight">
-          快捷指令与分类规则
+          快捷指令与数据管理
         </h1>
       </div>
 
-      {/* Action Button Setup Card */}
+      {/* Live Parser Test & Diagnostics Card */}
       <DiagonalGlassCard isDark={isDark} className="space-y-2.5 rounded-[5px] p-3.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-[13px] font-bold">⚡ 侧边操作按钮绑定流程</h2>
-          <span
-            className="font-mono-num rounded-[2px] px-1.5 py-0.5 text-[11px] font-bold leading-none text-white"
-            style={{ backgroundColor: POP_PALETTE.cobalt }}
-          >
-            URL + Intent
-          </span>
-        </div>
-
-        {[
-          {
-            step: '1',
-            title: '在「快捷指令」新建指令',
-            detail: '添加动作：① 截取屏幕 → ② 从图像提取文本 → ③ URL 编码',
-          },
-          {
-            step: '2',
-            title: '打开 URL 传参（或调用本 App 动作）',
-            detail:
-              'popcube://quick-add?raw=[URL编码后的文本]（加 &silent=1 可静默直接入账）',
-          },
-          {
-            step: '3',
-            title: '绑定到机身左侧操作按钮',
-            detail: '系统「设置 → 操作按钮 → 快捷指令」选中新建的记账指令',
-          },
-        ].map((item) => (
-          <DiagonalGlassCard
-            key={item.step}
-            isDark={isDark}
-            className="flex items-start gap-2.5 rounded-[4px] p-2.5"
-          >
-            <span
-              className="font-mono-num flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] text-[11px] font-bold text-white"
-              style={{ backgroundColor: POP_PALETTE.vermilion }}
-            >
-              {item.step}
-            </span>
-            <div className="space-y-0.5">
-              <div className="text-xs font-bold">{item.title}</div>
-              <div className="text-[11px] opacity-72">{item.detail}</div>
-            </div>
-          </DiagonalGlassCard>
-        ))}
-
-        <button
-          type="button"
-          onClick={handleCopyUrlPrefix}
-          className="font-mono-num w-full cursor-pointer rounded-[4px] py-2.5 text-xs font-bold text-black transition active:scale-[0.99]"
-          style={{ backgroundColor: POP_PALETTE.lime }}
-        >
-          {copiedBanner
-            ? '✓ 已复制 URL 前缀'
-            : '复制 URL Scheme 前缀 (popcube://quick-add?raw=)'}
-        </button>
-      </DiagonalGlassCard>
-
-      {/* Live Parser Test Card */}
-      <DiagonalGlassCard isDark={isDark} className="space-y-2.5 rounded-[5px] p-3.5">
-        <h2 className="text-[13px] font-bold">🧪 截屏识别传参调试台</h2>
+        <h2 className="text-[13px] font-bold">🧪 截图识别测试台</h2>
+        <p className="text-[11px] opacity-70">
+          粘贴微信 / 支付宝 / 美团截图提取出的文字，实时验证金额与商户解析结果：
+        </p>
         <textarea
           value={testOcrText}
           onChange={(e) => setTestOcrText(e.target.value)}
           rows={3}
-          className={`font-mono-num w-full resize-none rounded-[4px] p-2 text-xs outline-none ${inputBg}`}
+          placeholder="例如：微信支付 支付成功 霸王茶姬 36.50"
+          className={`font-mono-num w-full resize-none rounded-[4px] p-2.5 text-xs outline-none ${inputBg}`}
         />
+
+        {livePreview && (
+          <div
+            className={`grid grid-cols-2 gap-2 rounded-[4px] p-2.5 text-xs ${
+              isDark ? 'bg-black/25' : 'bg-white/60'
+            }`}
+          >
+            <div>
+              <span className="opacity-60">金额：</span>
+              <span
+                className="font-mono-num font-bold"
+                style={{
+                  color:
+                    livePreview.amount > 0
+                      ? POP_PALETTE.lime
+                      : POP_PALETTE.vermilion,
+                }}
+              >
+                {livePreview.amount > 0
+                  ? `¥${livePreview.amount.toFixed(2)}`
+                  : '未识别'}
+              </span>
+            </div>
+            <div>
+              <span className="opacity-60">平台：</span>
+              <span className="font-bold">
+                {PLATFORM_META[livePreview.platform].emoji}{' '}
+                {livePreview.platform}
+              </span>
+            </div>
+            <div className="truncate">
+              <span className="opacity-60">商户：</span>
+              <span className="font-bold">{livePreview.merchant}</span>
+            </div>
+            <div>
+              <span className="opacity-60">分类：</span>
+              <span className="font-bold">
+                {CATEGORY_META[livePreview.category].emoji}{' '}
+                {livePreview.category}
+              </span>
+            </div>
+          </div>
+        )}
+
         <div className="flex gap-2">
           <button
             type="button"
@@ -215,17 +212,52 @@ export const ShortcutsView: React.FC<ShortcutsViewProps> = ({
             className="flex-1 cursor-pointer rounded-[4px] py-2.5 text-xs font-bold text-white transition active:scale-[0.99]"
             style={{ backgroundColor: POP_PALETTE.cobalt }}
           >
-            解析并弹出确认窗
+            弹出确认窗
           </button>
           <button
             type="button"
             onClick={() => onSimulateSilentSave(testOcrText)}
-            className="cursor-pointer rounded-[4px] px-3 py-2.5 text-xs font-bold text-black transition active:scale-[0.99]"
+            className="cursor-pointer rounded-[4px] px-3.5 py-2.5 text-xs font-bold text-black transition active:scale-[0.99]"
             style={{ backgroundColor: POP_PALETTE.lime }}
           >
             静默入账
           </button>
         </div>
+      </DiagonalGlassCard>
+
+      {/* Action Button Setup Card */}
+      <DiagonalGlassCard isDark={isDark} className="space-y-2.5 rounded-[5px] p-3.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-[13px] font-bold">⚡ iPhone 快捷指令传参配置</h2>
+          <span
+            className="font-mono-num rounded-[2px] px-1.5 py-0.5 text-[11px] font-bold leading-none text-white"
+            style={{ backgroundColor: POP_PALETTE.cobalt }}
+          >
+            URL Scheme
+          </span>
+        </div>
+
+        <div className="space-y-1.5 text-[11px] opacity-80">
+          <div>1. 快捷指令添加：① 截取屏幕 → ② 从图像提取文本 → ③ URL 编码</div>
+          <div>
+            2. 添加「打开 URL」：将下方前缀拼接「URL 编码后的文本」（末尾加{' '}
+            <code className="font-mono-num font-bold">&amp;silent=1</code> 可直接静默入账）
+          </div>
+          <div className="opacity-70">
+            兼容参数：<code className="font-mono-num">raw=</code> /{' '}
+            <code className="font-mono-num">text=</code> /{' '}
+            <code className="font-mono-num">ocr=</code>，支持识别无 ¥ 符号的纯小数、负号金额、多行标签及全角字符。
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleCopyUrlPrefix}
+          className="font-mono-num w-full cursor-pointer truncate rounded-[4px] px-3 py-2.5 text-xs font-bold text-black transition active:scale-[0.99]"
+          style={{ backgroundColor: POP_PALETTE.lime }}
+        >
+          {copiedBanner ? '✓ 已复制传参 URL 前缀' : `复制 URL 前缀 (${webUrlPrefix})`}
+        </button>
       </DiagonalGlassCard>
 
       {/* Classification Rules Card */}
@@ -289,9 +321,9 @@ export const ShortcutsView: React.FC<ShortcutsViewProps> = ({
         </div>
       </DiagonalGlassCard>
 
-      {/* Budget and CSV Backup Card */}
+      {/* Budget, CSV Backup, and Clear Data Card */}
       <DiagonalGlassCard isDark={isDark} className="space-y-2.5 rounded-[5px] p-3.5">
-        <h2 className="text-[13px] font-bold">💾 月度预算与本地账单备份</h2>
+        <h2 className="text-[13px] font-bold">💾 预算与账单管理</h2>
 
         <div className="flex items-center gap-2">
           <span className="text-xs opacity-75">月预算 ¥</span>
@@ -325,6 +357,41 @@ export const ShortcutsView: React.FC<ShortcutsViewProps> = ({
             <span>导出 CSV 账单备份（共 {records.length} 笔）</span>
           </DiagonalGlassCard>
         </button>
+
+        {records.length > 0 && (
+          <div className="pt-1">
+            {!confirmClear ? (
+              <button
+                type="button"
+                onClick={() => setConfirmClear(true)}
+                className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[4px] border border-red-500/35 bg-red-500/10 py-2 text-xs font-bold text-red-400 transition hover:bg-red-500/20"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>清空全部账单记录</span>
+              </button>
+            ) : (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearAllRecords();
+                    setConfirmClear(false);
+                  }}
+                  className="flex-1 cursor-pointer rounded-[4px] bg-red-500 py-2 text-xs font-bold text-white"
+                >
+                  确认清空 ({records.length} 笔)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClear(false)}
+                  className="cursor-pointer rounded-[4px] bg-white/15 px-4 py-2 text-xs font-medium"
+                >
+                  取消
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </DiagonalGlassCard>
     </div>
   );

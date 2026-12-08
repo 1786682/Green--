@@ -27,6 +27,7 @@ import { HomeView } from './components/HomeView';
 import { InsightsView } from './components/InsightsView';
 import { ShortcutsView } from './components/ShortcutsView';
 import { QuickAddSheet } from './components/QuickAddSheet';
+import { getCurrentMonthKey } from './components/MonthSelector';
 
 const TAB_ITEMS: Array<{ tab: AppTab; emoji: string }> = [
   { tab: AppTab.Home, emoji: '🏠' },
@@ -44,6 +45,9 @@ export function App() {
   );
 
   const [selectedTab, setSelectedTab] = useState<AppTab>(AppTab.Home);
+  const [selectedMonth, setSelectedMonth] = useState<string>(() =>
+    getCurrentMonthKey()
+  );
   const [pendingDraft, setPendingDraft] = useState<ParsedBillDraft | null>(
     null
   );
@@ -66,6 +70,11 @@ export function App() {
       saveRecords(next);
       return next;
     });
+  };
+
+  const clearAllRecords = () => {
+    setRecords([]);
+    saveRecords([]);
   };
 
   const addRule = (rule: ClassificationRule) => {
@@ -121,6 +130,7 @@ export function App() {
           draft.merchant
         } -¥${draft.amount.toFixed(2)}`
       );
+      setSelectedMonth(getCurrentMonthKey());
       setSelectedTab(AppTab.Home);
     } else {
       setPendingDraft(draft);
@@ -130,7 +140,10 @@ export function App() {
   // Handle incoming URL parameters (e.g. ?raw=...&silent=1)
   useEffect(() => {
     if (!window.location.search) return;
-    const result = parseIncomingSearchParams(window.location.search, initial.rules);
+    const result = parseIncomingSearchParams(
+      window.location.search,
+      initial.rules
+    );
     if (!result) return;
 
     if (result.silentSave && result.draft.amount > 0) {
@@ -153,7 +166,6 @@ export function App() {
       setPendingDraft(result.draft);
     }
 
-    // Clean URL params so refreshing doesn't duplicate
     window.history.replaceState({}, '', window.location.pathname);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -185,6 +197,8 @@ export function App() {
             rules={rules}
             isDarkGlass={isDarkGlass}
             monthlyBudget={monthlyBudget}
+            selectedMonth={selectedMonth}
+            onChangeMonth={setSelectedMonth}
             onToggleTheme={toggleTheme}
             onOpenQuickAdd={(draft) => setPendingDraft(draft)}
             onAddRecord={addRecord}
@@ -193,7 +207,12 @@ export function App() {
         )}
 
         {selectedTab === AppTab.Insights && (
-          <InsightsView records={records} isDark={isDarkGlass} />
+          <InsightsView
+            records={records}
+            isDark={isDarkGlass}
+            selectedMonth={selectedMonth}
+            onChangeMonth={setSelectedMonth}
+          />
         )}
 
         {selectedTab === AppTab.Shortcuts && (
@@ -205,6 +224,7 @@ export function App() {
             onSaveBudget={updateBudget}
             onAddRule={addRule}
             onDeleteRule={deleteRule}
+            onClearAllRecords={clearAllRecords}
             onTestParsedDraft={(draft) => setPendingDraft(draft)}
             onSimulateSilentSave={handleSimulateSilentSave}
           />
@@ -249,7 +269,9 @@ export function App() {
       {pendingDraft && (
         <QuickAddSheet
           draft={pendingDraft}
+          rules={rules}
           isDark={isDarkGlass}
+          defaultMonth={selectedMonth}
           onClose={() => setPendingDraft(null)}
           onSave={addRecord}
         />
